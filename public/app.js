@@ -128,7 +128,8 @@ async function load(append = false) {
     submittedQuery = query.value.trim();
     rows = []; cursor = undefined; unavailable = 0; belowThreshold = 0;
     document.querySelector('.editor').hidden = true;
-    $('cards').replaceChildren(node('p','Searching…','notice'));
+    const pending = $('verify-confidence').checked ? 'Searching and verifying matches…' : 'Searching…';
+    $('cards').replaceChildren(node('p',pending,'notice'));
     $('count').textContent = '';
     $('more').hidden = true;
   }
@@ -139,7 +140,10 @@ async function load(append = false) {
   searchController = new AbortController();
   try {
     const params = {q:submittedQuery,view,...filters};
-    if (minimumConfidence !== undefined) params.minConfidence = minimumConfidence;
+    if ($('verify-confidence').checked && minimumConfidence !== undefined) {
+      params.verifyConfidence = 1;
+      params.minConfidence = minimumConfidence;
+    }
     if (append && cursor) params.cursor = cursor;
     const response = await request('results',params,searchController.signal);
     const result = await response.json();
@@ -304,8 +308,15 @@ async function select(row) {
 }
 
 $('search').addEventListener('submit',event => {event.preventDefault(); load();});
+$('verify-confidence').addEventListener('change',event => {
+  const enabled = event.target.checked;
+  $('confidence-cutoff').hidden = !enabled;
+  $('min-confidence').disabled = !enabled;
+  load();
+});
 $('confidence-form').addEventListener('submit',event => {
   event.preventDefault();
+  if (!$('verify-confidence').checked) return;
   minimumConfidence = Number($('min-confidence').value);
   load();
 });

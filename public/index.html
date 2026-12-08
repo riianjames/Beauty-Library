@@ -18,7 +18,7 @@
 <aside class="filters" aria-label="Search filters">
   <div class="filter-head"><h2>Filters</h2><button id="clear" class="link">Clear</button></div>
   <div id="facets"></div>
-  <form id="confidence-form" hidden><label for="min-confidence">Minimum visual confidence</label><div class="sku-row"><input id="min-confidence" type="number" required min="0" max="100" step="1"><button>Apply</button></div></form>
+  <form id="confidence-form" hidden><label><input id="verify-confidence" type="checkbox"> Verify visual confidence</label><div id="confidence-cutoff" hidden><label for="min-confidence">Minimum score</label><div class="sku-row"><input id="min-confidence" type="number" required min="0" max="100" step="1" disabled><button>Apply</button></div></div></form>
   <form id="sku-form"><label for="sku">SKU</label><div class="sku-row"><input id="sku" placeholder="Enter SKU" maxlength="100"><button aria-label="Apply SKU">↵</button></div></form>
 </aside>
 <section class="results" aria-label="Search results">
