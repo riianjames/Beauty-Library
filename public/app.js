@@ -1,11 +1,9 @@
 const $ = id => document.getElementById(id);
 const player = $('player');
 const query = $('query');
-const startInput = $('start');
-const endInput = $('end');
 const filters = {};
 let config, view = 'clip', cursor, rows = [], selected, asset, duration = 0, hls;
-let searchSequence = 0, selectionSequence = 0, stopAt = null, exporting = false;
+let searchSequence = 0, selectionSequence = 0, activeMoment = null;
 let submittedQuery = '', searchController, detailController;
 
 async function request(path, params = {}, signal) {
@@ -157,11 +155,11 @@ function showEvidence() {
     asset?.lines?.length && 'Inferred lines · ' + asset.lines.join(', '),
     asset?.metadataVersion && 'Enrichment model · ' + asset.metadataVersion,
     selected?.rank && 'Search rank · ' + selected.rank,
-    selected?.observation,
-    selected?.transcript && 'Search transcription · ' + selected.transcript
+    activeMoment?.observation,
+    activeMoment?.transcript && 'Search transcription · ' + activeMoment.transcript
   ].filter(Boolean)) target.append(node('p',label));
-  const start = Number(startInput.value);
-  const end = Number(endInput.value);
+  const start = activeMoment?.start ?? 0;
+  const end = activeMoment?.end ?? (duration || asset?.duration || Infinity);
   for (const item of asset?.evidence || []) {
     if (!item || !(item.end > start && item.start < end)) continue;
     const label = [clock(item.start),item.observation,item.source,item.confidence,item.verifiedSku && 'Verified SKU ' + item.verifiedSku].filter(Boolean).join(' · ');
@@ -171,28 +169,18 @@ function showEvidence() {
 }
 
 function updateRange() {
-  const start = Number(startInput.value);
-  const end = Number(endInput.value);
-  const valid = Boolean(asset?.playback && duration && startInput.value && endInput.value &&
-    start >= 0 && end <= duration + 0.001 && end - start >= 0.25 && end - start <= 180);
-  $('selection').style.left = Math.max(0,start / (duration || 1) * 100) + '%';
+  const start = Math.max(0, activeMoment?.start || 0);
+  const end = Math.min(duration, activeMoment?.end || 0);
+  $('selection').style.left = Math.min(100,start / (duration || 1) * 100) + '%';
   $('selection').style.width = Math.max(0,(end-start) / (duration || 1) * 100) + '%';
-  $('length').textContent = valid ? (end-start).toFixed(2) + ' s' : '';
-  $('export').disabled = !valid || exporting;
-  $('preview').disabled = !valid;
   showEvidence();
 }
 
 function seek(time) { if (player.readyState) player.currentTime = Math.max(0, Math.min(duration,time)); }
 
 function applyMoment(moment) {
-  if (moment.transcript && selected) selected.transcript = moment.transcript;
-  const inPoint = Math.max(0,moment.start || 0);
-  const outPoint = Math.min(duration,moment.end || duration,inPoint+180);
-  startInput.value = inPoint.toFixed(3);
-  endInput.value = outPoint.toFixed(3);
-  stopAt = null;
-  seek(inPoint);
+  activeMoment = moment;
+  seek(moment?.start || 0);
   updateRange();
 }
 
@@ -200,12 +188,15 @@ function drawMatches(row) {
   $('matching').replaceChildren();
   $('markers').replaceChildren();
   const candidates = row.moments?.length ? row.moments : rows.filter(hit => hit.videoId === row.videoId && !hit.full);
-  const moments = candidates.filter((hit,i) => candidates.findIndex(m => m.start === hit.start && m.end === hit.end) === i);
+  const moments = candidates.filter((hit,i) => hit.start >= 0 && hit.start < duration && hit.end > hit.start && candidates.findIndex(m => m.start === hit.start && m.end === hit.end) === i);
   $('matching').hidden = moments.length < 2;
   for (const moment of moments) {
-    const marker = node('span',undefined,'marker');
+    const marker = button('',() => applyMoment(moment));
+    marker.className = 'marker';
+    marker.setAttribute('aria-label','Jump to ' + clock(moment.start));
+    marker.title = clock(moment.start) + '–' + clock(moment.end);
     marker.style.left = moment.start/duration*100 + '%';
-    marker.style.width = (moment.end-moment.start)/duration*100 + '%';
+    marker.style.width = Math.max(0,(Math.min(duration,moment.end)-moment.start)/duration*100) + '%';
     $('markers').append(marker);
     $('matching').append(button(clock(moment.start),() => applyMoment(moment)));
   }
@@ -220,14 +211,13 @@ async function select(row) {
     card.setAttribute('aria-pressed',String(rows[i] === row));
   }
   asset = null;
-  stopAt = null;
+  activeMoment = row.full ? null : row;
   duration = 0;
   player.pause();
   hls?.destroy(); hls = null;
   player.removeAttribute('src');
   player.removeAttribute('poster');
   player.load();
-  $('trim').disabled = true;
   $('scrub').disabled = true;
   $('scrub').value = 0;
   $('position').textContent = clock();
@@ -236,7 +226,6 @@ async function select(row) {
   $('source').textContent = row.title || 'Loading source…';
   $('matching').hidden = true;
   $('markers').replaceChildren();
-  startInput.value = ''; endInput.value = '';
   $('player-note').hidden = false;
   $('player-note').textContent = 'Loading source…';
   status();
@@ -262,17 +251,14 @@ async function select(row) {
       $('total').textContent = clock(duration);
       $('scrub').max = duration;
       $('scrub').disabled = false;
-      startInput.max = duration; endInput.max = duration;
-      $('trim').disabled = false;
       $('resolution').textContent = player.videoHeight ? player.videoHeight + 'p' : '';
-      applyMoment(row.full ? {start:0,end:Math.min(duration,15)} : row);
+      applyMoment(row.full ? null : row);
       drawMatches(row);
     };
     player.onloadedmetadata = ready;
     player.onerror = () => {
       if (sequence === selectionSequence && player.currentSrc) {
         status('The stream could not be played. Select the result again to refresh it.');
-        $('trim').disabled = true;
       }
     };
     if (config.mode === 'demo' || player.canPlayType('application/vnd.apple.mpegurl')) player.src = asset.playback;
@@ -316,38 +302,13 @@ for (const control of document.querySelectorAll('[data-view]')) {
 }
 $('more').addEventListener('click',() => load(true));
 $('scrub').disabled = true;
-$('scrub').addEventListener('input',() => {stopAt=null; seek(Number($('scrub').value));});
-player.addEventListener('timeupdate',() => {
+$('scrub').addEventListener('input',() => seek(Number($('scrub').value)));
+function syncPlayhead() {
   $('scrub').value = player.currentTime;
   $('position').textContent = clock(player.currentTime);
-  if (stopAt !== null && player.currentTime >= stopAt) {player.pause(); stopAt = null;}
-});
-startInput.addEventListener('input',updateRange);
-endInput.addEventListener('input',updateRange);
-$('set-in').addEventListener('click',() => {startInput.value = player.currentTime.toFixed(3); updateRange();});
-$('set-out').addEventListener('click',() => {endInput.value = player.currentTime.toFixed(3); updateRange();});
-$('preview').addEventListener('click',() => {
-  seek(Number(startInput.value));
-  stopAt = Number(endInput.value);
-  player.play().catch(error => status(error.message));
-});
-$('export').addEventListener('click',async () => {
-  const sequence = selectionSequence;
-  exporting = true; updateRange(); status('Rendering clip…');
-  try {
-    const response = await request('export',{id:asset.id,start:startInput.value,end:endInput.value});
-    const filename = response.headers.get('content-disposition')?.match(/filename="([^"]+)"/)?.[1] || 'beauty-clip.mp4';
-    const blob = await response.blob();
-    const link = node('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = filename;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href),30000);
-    if (sequence === selectionSequence) status('MP4 downloaded. Import it into Premiere.');
-  } catch (error) {
-    if (sequence === selectionSequence) status(error.message);
-  } finally {exporting = false; updateRange();}
-});
+}
+player.addEventListener('timeupdate',syncPlayhead);
+player.addEventListener('seeked',syncPlayhead);
 
 try {
   const response = await request('config');

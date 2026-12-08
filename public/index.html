@@ -25,20 +25,15 @@
   <div id="cards" class="cards"></div>
   <button id="more" hidden>Load more</button>
 </section>
-<aside class="editor" aria-label="Clip editor">
-  <div class="editor-heading"><h2>Clip editor</h2><span id="resolution"></span></div>
+<aside class="editor" aria-label="Video review">
+  <div class="editor-heading"><h2>Video review</h2><span id="resolution"></span></div>
   <div id="player-wrap"><video id="player" controls playsinline preload="metadata" aria-label="Source video"></video><div id="player-note" hidden></div></div>
   <div class="clip-body">
   <h3 id="source">Select a result</h3>
-  <div id="timeline" aria-label="Video timeline"><div id="selection"></div><div id="markers"></div><input id="scrub" type="range" min="0" max="1" step="0.01" value="0" aria-label="Seek"></div>
+  <div id="timeline" aria-label="Video timeline"><div id="selection"></div><input id="scrub" type="range" min="0" max="1" step="0.01" value="0" aria-label="Seek"></div>
+  <div id="markers" aria-label="Matching ranges"></div>
   <div class="times"><span id="position">0:00.00</span><span id="total">0:00.00</span></div>
   <div id="matching" hidden></div>
-  <fieldset id="trim" disabled>
-  <legend>Trim range</legend>
-  <div class="trim-grid"><label>In <input type="number" id="start" min="0" step="0.001" inputmode="decimal" aria-label="In point in seconds"></label><label>Out <input type="number" id="end" min="0" step="0.001" inputmode="decimal" aria-label="Out point in seconds"></label></div>
-  <div class="trim-actions"><button id="set-in" type="button">Set in</button><button id="set-out" type="button">Set out</button><button id="preview" type="button">▷ Preview</button><span id="length"></span></div>
-  <button id="export" type="button" class="primary">Download Premiere MP4 <span aria-hidden="true">↓</span></button>
-  </fieldset>
   <p id="status" role="status"></p>
   <details id="evidence"><summary>Match evidence</summary><div id="evidence-content"></div></details>
   </div>

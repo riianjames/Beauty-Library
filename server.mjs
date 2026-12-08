@@ -1,16 +1,23 @@
 import http from 'node:http';
+import {createHash,timingSafeEqual} from 'node:crypto';
 import {createReadStream} from 'node:fs';
-import {stat, mkdtemp, rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {stat} from 'node:fs/promises';
 import {join, extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {spawn} from 'node:child_process';
 import {pipeline} from 'node:stream/promises';
 import {demos} from './demo.mjs';
-import {key, index, indexPath, skuField, twelve} from './twelve.mjs';
+import {key, index, indexPath, skuField, twelve, jsonBody} from './twelve.mjs';
 
-if (Boolean(key) !== Boolean(index)) throw new Error('Set both TwelveLabs variables, or neither for demo mode.');
-const live = Boolean(key && index);
+const store = process.env.TWELVELABS_KNOWLEDGE_STORE_ID || (index?.startsWith('ks_') ? index : '');
+if (Boolean(key) !== Boolean(index || store)) throw new Error('Set a TwelveLabs key and source ID, or neither for demo mode.');
+const live = Boolean(key && (index || store));
+const storePath = '/knowledge-stores/' + encodeURIComponent(store);
+const accessPassword = process.env.BEAUTY_ACCESS_PASSWORD;
+if (live && (process.env.RENDER === 'true' || process.env.HOST === '0.0.0.0') && !accessPassword) {
+  throw new Error('Set BEAUTY_ACCESS_PASSWORD before serving live footage on a shared host.');
+}
+const digest = value => createHash('sha256').update(value).digest();
+const accessHash = accessPassword && digest('Basic ' + Buffer.from('beauty:' + accessPassword).toString('base64'));
 const root = fileURLToPath(new URL('.', import.meta.url));
 const facets = {
   format: ['Tutorial','Demo','Ad','Before/after'],
@@ -44,10 +51,78 @@ function normalize(video) {
   };
 }
 
+function storeVideo(item) {
+  return normalize({
+    _id:item._id,asset_id:item.asset_id,system_metadata:item.system_metadata,
+    user_metadata:{...item.metadata,...item.item_metadata}
+  });
+}
+
+async function storeAsset(id) {
+  const item = await twelve(storePath + '/items/' + encodeURIComponent(id));
+  if (item.asset_type !== 'video' || item.status !== 'ready' || !item.asset_id) fail(404,'Ready video not found in this store.');
+  const asset = await twelve('/assets/' + encodeURIComponent(item.asset_id));
+  const video = storeVideo(item);
+  return {
+    ...video,title:video.title === video.id ? asset.filename || video.title : video.title,
+    duration:video.duration || asset.duration || asset.technical_metadata?.video_duration_seconds || 0,
+    thumb:asset.thumbnail?.representative_url || '',playback:asset.hls?.manifest_url || ''
+  };
+}
+
+async function storeResults(query,view,filters,token) {
+  const metadata = searchFilter(filters);
+  if (filters.sku) {
+    delete metadata[skuField(filters.sku)];
+    metadata.verified_skus = filters.sku.toUpperCase();
+  }
+  if (!query) {
+    const page = Number(token || 1);
+    if (!Number.isInteger(page) || page < 1) fail(400,'Invalid library page.');
+    const params = new URLSearchParams({page,page_limit:24,status:'ready'});
+    if (Object.keys(metadata).length) params.set('metadata',JSON.stringify(metadata));
+    const result = await twelve(storePath + '/items?' + params);
+    return {
+      rows:(result.data || []).filter(item => item.asset_type === 'video').map(storeVideo).map(video => ({
+        videoId:video.id,title:video.title,format:video.format,start:0,end:video.duration,full:true
+      })),
+      next:page < (result.page_info?.total_page ?? page) ? String(page+1) : null
+    };
+  }
+  const filter = {asset_type:{eq:'video'}};
+  if (Object.keys(metadata).length) {
+    filter.user_metadata = Object.fromEntries(Object.entries(metadata).map(([field,value]) => [field,{eq:value}]));
+  }
+  const result = await twelve(storePath + '/search',{method:'POST',...jsonBody({
+    query:{text:query},filter,group_by:view === 'video' ? 'item' : 'none',
+    page_size:18,include_metadata:true,...(token ? {page_token:token} : {})
+  })});
+  const rows = (result.data || []).flatMap(row => {
+    if (row.asset_type !== 'video' || !row.item_id) return [];
+    const moments = (row.matches || [row]).map(match => ({
+      start:match.start_sec,end:match.end_sec,transcript:match.transcription
+    })).filter(match => Number.isFinite(match.start) && match.end > match.start);
+    const meta = {...row.metadata?.user,...row.metadata?.item};
+    return (view === 'video' ? moments.slice(0,1) : moments).map(moment => ({
+      ...moment,videoId:row.item_id,title:meta.display_title || row.metadata?.system?.filename || '',
+      format:meta.format || '',rank:row.rank,...(view === 'video' ? {moments} : {})
+    }));
+  });
+  return {rows,next:result.next_page_token || null};
+}
+
 async function videoFor(id) {
   if (!/^[\w-]{1,96}$/.test(id)) fail(400,'Invalid video identifier.');
-  const video = live ? normalize(await twelve(indexPath + '/indexed-assets/' + encodeURIComponent(id))) :
-    demos.find(value => value.id === id);
+  if (store) return storeAsset(id);
+  if (live) {
+    const item = await twelve(indexPath + '/indexed-assets/' + encodeURIComponent(id));
+    if (item._id !== id || item.status !== 'ready') fail(409,'The selected indexed video is not ready.');
+    const video = normalize(item);
+    if (video.playback || !video.assetId) return video;
+    const asset = await twelve('/assets/' + encodeURIComponent(video.assetId));
+    return {...video,playback:asset.hls?.manifest_url || '',thumb:video.thumb || asset.thumbnail?.representative_url || ''};
+  }
+  const video = demos.find(value => value.id === id);
   if (!video) fail(404,'Video not found.');
   return video;
 }
@@ -93,6 +168,7 @@ async function results(params) {
   const view = params.get('view') === 'video' ? 'video' : 'clip';
   const filters = applied(params);
   const token = params.get('cursor');
+  if (store) return storeResults(query,view,filters,token);
   if (!live) {
     const terms = query.toLowerCase().match(/[a-z0-9-]+/g)?.filter(s => s.length > 2 && !['find','show','the','with','where','and','for','video','videos','featuring','across','just','moments','which'].includes(s)) || [];
     const found = demos.filter(v => matches(v,filters)).flatMap(video =>
@@ -143,53 +219,6 @@ async function results(params) {
   return {rows,next:data.page_info?.next_page_token || data.page_info?.next_token || null};
 }
 
-let activeExports = 0;
-async function exportClip(res, params) {
-  if (!params.has('start') || !params.has('end')) fail(400,'Set an in point and an out point.');
-  const start = Number(params.get('start'));
-  const end = Number(params.get('end'));
-  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end - start < 0.25 || end - start > 180)
-    fail(400,'Choose a clip from 0.25 to 180 seconds long.');
-  const video = await videoFor(params.get('id') || '');
-  if (video.duration && end > video.duration + 0.02) fail(400,'The out point exceeds the video duration.');
-  if (!video.playback) fail(409,'This video has no available TwelveLabs stream.');
-  if (live && !video.playback.startsWith('https://')) fail(502,'The media source must use HTTPS.');
-  if (activeExports >= 2) fail(429,'Two clips are rendering. Try again shortly.');
-  activeExports++;
-  let folder;
-  try {
-    folder = await mkdtemp(join(tmpdir(),'beauty-clip-'));
-    const output = join(folder,'clip.mp4');
-    const media = live ? video.playback : join(root,'public',video.playback);
-    const remote = live ? ['-protocol_whitelist','https,tls,tcp,crypto','-rw_timeout','15000000'] : [];
-    const args = ['-nostdin','-v','error',...remote,'-ss',String(start),'-i',media,'-t',String(end-start),
-      '-map','0:v:0','-map','0:a:0?','-sn','-dn','-vf','scale=trunc(iw/2)*2:trunc(ih/2)*2',
-      '-c:v','libx264','-preset','fast','-crf','18','-pix_fmt','yuv420p','-threads','2',
-      '-c:a','aac','-b:a','192k','-ar','48000','-movflags','+faststart',output];
-    await new Promise((resolve,reject) => {
-      if (res.destroyed) { reject(new Error('Download canceled.')); return; }
-      const child = spawn('ffmpeg',args,{stdio:'ignore'});
-      const cancel = () => child.kill('SIGKILL');
-      const timer = setTimeout(cancel,120000);
-      res.once('close',cancel);
-      child.once('error', () => reject(Object.assign(new Error('FFmpeg is required for clip exports.'),{status:503})));
-      child.once('close',code => {
-        clearTimeout(timer);
-        res.off('close',cancel);
-        if (code === 0) resolve(); else reject(Object.assign(new Error('Clip rendering failed. Verify the stream is ready and retry.'),{status:502}));
-      });
-    });
-    const info = await stat(output);
-    const name = video.title.replace(/[^a-z0-9]+/gi,'-').replace(/^-|-$/g,'').slice(0,72) || 'video';
-    res.writeHead(200,{'content-type':'video/mp4','content-length':info.size,'cache-control':'no-store',
-      'content-disposition':`attachment; filename="${name}-${start}s-${end}s.mp4"`});
-    await pipeline(createReadStream(output),res);
-  } finally {
-    activeExports--;
-    if (folder) await rm(folder,{recursive:true,force:true});
-  }
-}
-
 async function staticFile(req,res,path) {
   const file = path === '/hls.js' ? join(root,'node_modules/hls.js/dist/hls.min.js') : join(root,'public',path === '/' ? 'index.html' : path);
   if (path !== '/' && !/^\/(?:[\w-]+\.(?:js|css)|demo\/[1-6]\.(?:jpg|mp4))$/.test(path)) fail(404,'Page not found.');
@@ -217,12 +246,16 @@ http.createServer(async (req,res) => {
   try {
     if (req.method !== 'GET') fail(405,'Method not allowed.');
     const {pathname,searchParams} = new URL(req.url,'http://localhost');
+    if (pathname !== '/healthz' && accessHash && !timingSafeEqual(digest(req.headers.authorization || ''),accessHash)) {
+      res.writeHead(401,{'www-authenticate':'Basic realm="Beauty Library", charset="UTF-8"','cache-control':'no-store'});
+      res.end('Team sign-in required.');
+      return;
+    }
     if (pathname.startsWith('/api/') && req.headers['sec-fetch-site'] === 'cross-site') fail(403,'Use the application to make this request.');
     if (pathname === '/healthz') json(res,{ok:true});
     else if (pathname === '/api/config') json(res,{mode:live?'live':'demo',facets});
     else if (pathname === '/api/results') json(res,await results(searchParams));
     else if (pathname === '/api/video') json(res,await videoFor(searchParams.get('id') || ''));
-    else if (pathname === '/api/export') await exportClip(res,searchParams);
     else await staticFile(req,res,pathname);
   } catch (error) {
     if (res.headersSent || res.destroyed) { res.destroy(); return; }

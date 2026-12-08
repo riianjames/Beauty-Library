@@ -1,24 +1,25 @@
 # Beauty Library
 
-A runnable prototype for a beauty marketing team. Search a footage library, open a matching time range, trim it, and download an MP4 for Adobe Premiere. TwelveLabs is the only external API. The browser uses hls.js for playback where needed, and FFmpeg runs locally for export.
+A runnable prototype for a beauty marketing team. Search an existing footage index, inspect matches, and jump directly to those moments in the video player. TwelveLabs is the only external API. The browser uses hls.js for playback where needed.
 
 ## Run the demo
 
-Install Node.js 22 or newer and FFmpeg with libx264 on your PATH. From this directory:
+Install Node.js 22 or newer. From this directory:
 
 ```sh
 npm ci
 npm start
 ```
 
-Open [http://127.0.0.1:3000](http://127.0.0.1:3000). The demo includes six playable product-motion fixtures and fictional annotations. Its local keyword matching only demonstrates the interface. Try **Red lipstick tutorial**, click **VR-402**, and switch between **Moments** and **Videos**. Choose a hit, edit the in and out points in seconds, preview, and download. Use Premiere’s File → Import to bring in the MP4.
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000). The demo includes six playable product-motion fixtures and fictional annotations. Its local keyword matching only demonstrates the interface. Try **Red lipstick tutorial**, click **VR-402**, and switch between **Moments** and **Videos**. Choose a hit and click a matching range on the timeline to jump to its start.
 
 ## Connect a TwelveLabs library
 
 1. Create or choose a video index with a Marengo model. Copy `.env.example` to `.env` and set the server-side API key and index ID.
+   For the Beauty Library pilot, set `TWELVELABS_INDEX_ID=6b1777b335120dd848a54f99` and leave `TWELVELABS_KNOWLEDGE_STORE_ID` unset.
 2. Set `TWELVELABS_SEARCH_OPTIONS` to the modalities supported by that index. The default is `visual`. On an index supporting spoken-word search, configure `visual,transcription` if that combination is supported.
 3. Optionally set campaign names and featured SKUs in `.env` for clickable filters. Exact SKU input works without featured buttons. Enter live campaign labels as they appear in the index.
-4. Restart the app. Existing videos are available for search. Playback and export require an indexed asset with a ready TwelveLabs HLS stream.
+4. Restart the app. Existing videos are available for search. Playback requires an indexed asset with a ready TwelveLabs HLS stream.
 
 The default listener is localhost. A shared deployment needs team authentication, HTTPS, and authorization for any restricted footage or talent usage rights. Keep the API key on the server. This prototype has one configured index and assumes its users have equal access to that index.
 
@@ -43,8 +44,7 @@ flowchart TD
   C --> D[Evidence and metadata validation]
   D --> B
   B --> E[Ranked videos and moments]
-  E --> F[HLS player and trim controls]
-  F --> G[Local FFmpeg export]
+  E --> F[HLS player and matching ranges]
 ```
 
 | Data | Representation | Source |
@@ -63,7 +63,6 @@ A text query goes to TwelveLabs search with the selected exact metadata filters.
 - **Catalog scale.** Load the approved product list from a versioned catalog export. Resolve exact identifiers with deterministic matching and generate a narrow candidate set from aliases and observed text. Use product reference images and known campaign assets to help disambiguate packaging. Send ambiguous variants to review. A sparse Boolean per verified SKU avoids assuming undocumented array-membership behavior in the prototype. Validate metadata limits and index latency with real multi-SKU assets before choosing the production representation.
 - **Brief appearances.** For long videos, move from a whole-asset summary to overlapping analysis windows with deduplicated timestamped observations. Keep candidate evidence at moment level. Store full evidence outside the flat metadata projection in a local application datastore if platform field limits require it. Use a durable job queue with a unique asset-plus-schema job key, bounded concurrency, and retries guided by rate-limit responses. The prototype processes one asset at a time.
 - **Quality.** Build a labeled set covering application versus packshot, visually similar shades, multi-product footage, brief appearances, lighting, on-screen text and spoken mentions. Measure moment recall at 10 results, timestamp overlap with editor labels, verified SKU precision, and precision/coverage for each confidence grade. Treat rank and self-reported analysis confidence as separate signals. Keep manually reviewed truth and rights metadata authoritative.
-- **Export.** The app currently renders up to 180 seconds per download from the available HLS rendition as H.264 MP4, with AAC audio where present. Cuts are quantized to source frames. Stream resolution and encoding quality carry through to the output. For finishing workflows, retain access to masters and carry the source ID and trim points into an editorial handoff.
 
 ## API references
 
@@ -71,10 +70,19 @@ A text query goes to TwelveLabs search with the selected exact metadata filters.
 - [Search filters](https://docs.twelvelabs.io/docs/guides/search/filtering)
 - [Indexed asset workflow](https://docs.twelvelabs.io/v1.3/api-reference/index-content)
 - [Structured Pegasus analysis](https://docs.twelvelabs.io/v1.3/docs/guides/analyze-videos-and-images/structured-responses)
-- [Supported Premiere import formats](https://helpx.adobe.com/fi/premiere/desktop/organize-media/import-files/supported-file-formats.html)
 
 ## Deploy the demo on Render
 
 Push the contents of this directory to a separate GitHub repository, with the Dockerfile and render.yaml at the repository root. In Render, create a Blueprint from that repository. The Blueprint provisions a Free Docker web service with the /healthz probe. Alternatively, create a Web Service from the repository and select Docker and the Free instance type, then enter /healthz as the health check path.
 
-The container installs FFmpeg with libx264, listens on 0.0.0.0, and uses Render's PORT. Leave TwelveLabs variables unset for the public demo. Before connecting restricted footage, put the service behind team authentication and verify access controls. Add TwelveLabs credentials in Render's Environment settings for the protected service.
+The container listens on 0.0.0.0, and uses Render's PORT. Leave TwelveLabs variables unset for the public demo. Before connecting restricted footage, put the service behind team authentication and verify access controls. Add TwelveLabs credentials in Render's Environment settings for the protected service.
+
+## Connect an existing TwelveLabs Knowledge Store
+
+Set `TWELVELABS_KNOWLEDGE_STORE_ID` to the store's `ks_…` ID and `TWELVELABS_API_KEY` to a key with access. You can leave the Index ID unset. The web app lists ready video items, searches the store for matching moments, and refreshes the source asset's signed HLS manifest for playback. It does not upload or reindex the footage. The existing ingestion CLI is for the separate Index workflow.
+
+Set `BEAUTY_ACCESS_PASSWORD` on Render for live footage. Sign in as `beauty` with that password over HTTPS. This shared access gate is intended for a pilot. The health endpoint remains available to Render without credentials.
+
+Knowledge Store facets use custom metadata. Populate `format`, `category`, `campaign`, the `visual_*` booleans, and `verified_skus` where applicable. Use consistent labels and uppercase verified SKU codes. Unlabeled footage can still appear in natural-language search.
+
+The existing-index flow follows birdseye-sar: list ready indexed assets, check readiness on selection, and reuse their TwelveLabs IDs. Video review follows RIDGELINE-SAR: show matching time ranges and seek directly when a range is selected. Beauty Library uses the existing TwelveLabs HLS stream and keeps the separate GitHub-to-Render Docker deployment.

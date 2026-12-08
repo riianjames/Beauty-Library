@@ -1,7 +1,7 @@
 {
   "name": "beauty-library",
   "version": "1.0.0",
-  "description": "TwelveLabs video discovery and clip export for beauty marketing",
+  "description": "TwelveLabs video discovery and review for beauty marketing",
   "scripts": {
     "start": "node --env-file-if-exists=.env server.mjs",
     "ingest": "node --env-file-if-exists=.env ingest.mjs"
