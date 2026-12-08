@@ -5,6 +5,7 @@ const filters = {};
 let config, view = 'clip', cursor, rows = [], selected, asset, duration = 0, hls;
 let searchSequence = 0, selectionSequence = 0, activeMoment = null;
 let submittedQuery = '', searchController, detailController;
+let minimumConfidence, unavailable = 0, belowThreshold = 0;
 
 async function request(path, params = {}, signal) {
   const response = await fetch('/api/' + path + '?' + new URLSearchParams(params), {signal});
@@ -89,7 +90,8 @@ function safeImage(url) {
 
 function renderCards() {
   $('cards').replaceChildren();
-  $('count').textContent = rows.length ? rows.length + ' shown' : '';
+  const counts = [rows.length ? rows.length + ' shown' : '', belowThreshold ? belowThreshold + ' below cutoff' : '', unavailable ? unavailable + ' could not be scored' : ''];
+  $('count').textContent = counts.filter(Boolean).join(' · ');
   for (const row of rows) {
     const card = button('',() => {
       select(row);
@@ -110,12 +112,12 @@ function renderCards() {
     thumb.append(node('small',time));
     const copy = node('span',undefined,'card-copy');
     copy.append(node('strong',row.title || 'Video ' + row.videoId),
-      node('span',[row.format,row.full ? 'Source video' : view === 'video' ? 'Matching video' : 'Matching moment'].filter(Boolean).join(' · ')));
+      node('span',[row.format,row.full ? 'Source video' : view === 'video' ? 'Matching video' : 'Matching moment',Number.isInteger(row.visualConfidence) ? 'Visual confidence ' + row.visualConfidence + '/100' : ''].filter(Boolean).join(' · ')));
     card.append(thumb,copy);
     $('cards').append(card);
   }
   if (!rows.length) {
-    $('cards').append(node('p',cursor ? 'No matches on this page. Load more to continue browsing.' : 'No results. Try broadening your search or clearing a filter.', 'notice'));
+    $('cards').append(node('p',cursor ? 'No matches on this page. Load more to check the next page.' : 'No results. Try broadening your search or clearing a filter.', 'notice'));
   }
   $('more').hidden = !cursor;
 }
@@ -124,7 +126,8 @@ async function load(append = false) {
   const current = ++searchSequence;
   if (!append) {
     submittedQuery = query.value.trim();
-    rows = []; cursor = undefined;
+    rows = []; cursor = undefined; unavailable = 0; belowThreshold = 0;
+    document.querySelector('.editor').hidden = true;
     $('cards').replaceChildren(node('p','Searching…','notice'));
     $('count').textContent = '';
     $('more').hidden = true;
@@ -136,14 +139,26 @@ async function load(append = false) {
   searchController = new AbortController();
   try {
     const params = {q:submittedQuery,view,...filters};
+    if (minimumConfidence !== undefined) params.minConfidence = minimumConfidence;
     if (append && cursor) params.cursor = cursor;
     const response = await request('results',params,searchController.signal);
     const result = await response.json();
     if (current !== searchSequence) return;
     cursor = result.next;
-    rows.push(...result.rows);
+    unavailable += result.unavailable || 0;
+    belowThreshold += result.belowThreshold || 0;
+    for (const row of result.rows) {
+      const previous = view === 'video' && row.moments?.length && rows.find(item => item.videoId === row.videoId);
+      if (!previous) rows.push(row);
+      else {
+        for (const moment of row.moments) {
+          if (!previous.moments.some(item => item.start === moment.start && item.end === moment.end)) previous.moments.push(moment);
+        }
+        if (previous === selected && duration) drawMatches(previous);
+      }
+    }
     renderCards();
-    if (!append && rows.length) select(rows[0]);
+    if (rows.length && (!append || document.querySelector('.editor').hidden)) select(rows[0]);
   } catch (error) {
     if (current !== searchSequence) return;
     if (append) renderCards();
@@ -163,6 +178,8 @@ function showEvidence() {
     asset?.metadataVersion && 'Enrichment model · ' + asset.metadataVersion,
     selected?.rank && 'Search rank · ' + selected.rank,
     activeMoment?.observation,
+    Number.isInteger(activeMoment?.visualConfidence) && 'Visual confidence · ' + activeMoment.visualConfidence + '/100',
+    activeMoment?.visualEvidence,
     activeMoment?.transcript && 'Search transcription · ' + activeMoment.transcript
   ].filter(Boolean)) target.append(node('p',label));
   const start = activeMoment?.start ?? 0;
@@ -210,6 +227,7 @@ function drawMatches(row) {
 }
 
 async function select(row) {
+  document.querySelector('.editor').hidden = false;
   const sequence = ++selectionSequence;
   detailController?.abort();
   detailController = new AbortController();
@@ -286,6 +304,11 @@ async function select(row) {
 }
 
 $('search').addEventListener('submit',event => {event.preventDefault(); load();});
+$('confidence-form').addEventListener('submit',event => {
+  event.preventDefault();
+  minimumConfidence = Number($('min-confidence').value);
+  load();
+});
 $('sku-form').addEventListener('submit',event => {
   event.preventDefault();
   const value = $('sku').value.trim();
@@ -320,6 +343,11 @@ player.addEventListener('seeked',syncPlayhead);
 try {
   const response = await request('config');
   config = await response.json();
+  if (Number.isInteger(config.defaultConfidence)) {
+    minimumConfidence = config.defaultConfidence;
+    $('min-confidence').value = minimumConfidence;
+    $('confidence-form').hidden = false;
+  }
   $('mode').textContent = config.mode === 'live' ? 'TwelveLabs connected' : 'Demo library';
   renderFacets(); load();
 } catch (error) {
