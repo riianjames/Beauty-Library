@@ -3,10 +3,15 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Beauty Library</title><link rel="stylesheet" href="/style.css">
+<style>
+.mast-actions{display:flex;align-items:center;gap:12px;white-space:nowrap}
+@media(max-width:520px){.mast-actions{gap:6px}.mast-actions button{font-size:12px;padding:5px 7px}}
+@media(max-width:390px){.mast-actions #mode{display:none}}
+</style>
 <script defer src="/hls.js"></script><script type="module" src="/app.js"></script>
 </head>
 <body>
-<header class="mast"><a href="/" class="brand"><span class="mark" aria-hidden="true">✳︎</span> Beauty Library</a><span id="mode">Connecting…</span></header>
+<header class="mast"><a href="/" class="brand"><span class="mark" aria-hidden="true">✳︎</span> Beauty Library</a><div class="mast-actions"><form action="/tour" target="_blank" rel="noopener"><button type="submit" class="primary" aria-label="Launch Tour (opens in a new tab)">Launch Tour</button></form><span id="mode">Connecting…</span></div></header>
 <main>
 <section class="intro">
   <h1>Find footage</h1>
