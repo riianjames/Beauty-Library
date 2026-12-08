@@ -1,7 +1,10 @@
 import http from 'node:http';
-import {createHash,timingSafeEqual} from 'node:crypto';
-import {createReadStream} from 'node:fs';
-import {stat} from 'node:fs/promises';
+import {createHash,timingSafeEqual,randomUUID} from 'node:crypto';
+import {createReadStream,createWriteStream,openAsBlob} from 'node:fs';
+import {stat,mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {Transform} from 'node:stream';
+import {setTimeout as delay} from 'node:timers/promises';
 import {join, extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {pipeline} from 'node:stream/promises';
@@ -11,6 +14,8 @@ import {key, index, indexPath, skuField, twelve, jsonBody} from './twelve.mjs';
 const store = process.env.TWELVELABS_KNOWLEDGE_STORE_ID || (index?.startsWith('ks_') ? index : '');
 if (Boolean(key) !== Boolean(index || store)) throw new Error('Set a TwelveLabs key and source ID, or neither for demo mode.');
 const live = Boolean(key && (index || store));
+const uploadsEnabled = live && Boolean(index) && !store;
+const maxUploadBytes = 200_000_000;
 const storePath = '/knowledge-stores/' + encodeURIComponent(store);
 const insightsStore = process.env.TWELVELABS_JOCKEY_STORE_ID || store;
 const insightsEnabled = Boolean(live && insightsStore);
@@ -391,6 +396,95 @@ async function askInsights(req) {
   }
 }
 
+const uploadJobs = new Map();
+const terminalUploadStates = new Set(['ready','failed']);
+const uploadTypes = {'.mp4':'video/mp4','.mov':'video/quicktime','.webm':'video/webm'};
+
+async function waitForReady(path, deadline) {
+  let lastError;
+  while (Date.now() < deadline) {
+    let pause = 5000;
+    try {
+      const result = await twelve(path);
+      if (result.status === 'ready') return result;
+      if (['failed','error','canceled','cancelled'].includes(result.status)) {
+        fail(422, result.error?.message || 'TwelveLabs could not process the video.');
+      }
+      lastError = undefined;
+    } catch (error) {
+      if (error.status && error.status !== 429 && error.status < 500) throw error;
+      lastError = error;
+      const seconds = Number(error.retryAfter);
+      if (seconds > 0) pause = Math.min(60000,seconds*1000);
+    }
+    await delay(Math.min(pause,Math.max(0,deadline-Date.now())));
+  }
+  throw lastError || new Error('Indexing did not finish within 30 minutes. Check the asset in TwelveLabs.');
+}
+
+async function finishUpload(job) {
+  try {
+    const deadline = Date.now() + 30*60*1000;
+    await waitForReady('/assets/' + encodeURIComponent(job.assetId),deadline);
+    job.status = 'indexing';
+    const indexed = await twelve(indexPath + '/indexed-assets',{method:'POST',...jsonBody({
+      asset_id:job.assetId,enable_video_stream:true,user_metadata:{display_title:job.filename}
+    })});
+    if (!indexed._id) throw new Error('TwelveLabs did not return the indexed video ID.');
+    job.videoId = indexed._id;
+    await waitForReady(indexPath + '/indexed-assets/' + encodeURIComponent(job.videoId),deadline);
+    job.status = 'ready';
+  } catch (error) {
+    job.status = 'failed';
+    job.error = error.status || error.name !== 'TimeoutError' ? error.message : 'TwelveLabs timed out. Check the asset in TwelveLabs.';
+  } finally { job.finishedAt = Date.now(); }
+}
+
+async function uploadFootage(req, params) {
+  if (!uploadsEnabled) fail(503,'Uploads require an active TwelveLabs creative index.');
+  if (req.headers['content-type'] !== 'application/octet-stream') fail(415,'Select a video file.');
+  const filename = (params.get('filename') || '').trim();
+  const mime = uploadTypes[extname(filename).toLowerCase()];
+  if (!mime || filename.length > 180 || /[\\/\x00-\x1f\x7f]/.test(filename)) fail(400,'Choose an MP4, MOV, or WebM file with a valid name.');
+  const expected = Number(req.headers['content-length']);
+  if (!Number.isSafeInteger(expected) || expected < 1) fail(411,'A non-empty video with a known file size is required.');
+  if (expected > maxUploadBytes) fail(413,'The upload limit is 200 MB.');
+  for (const [id,job] of uploadJobs) if (job.finishedAt && Date.now()-job.finishedAt > 3600000) uploadJobs.delete(id);
+  if ([...uploadJobs.values()].filter(job => !terminalUploadStates.has(job.status)).length >= 2 || uploadJobs.size >= 200) {
+    fail(429,'The upload queue is busy. Try again shortly.');
+  }
+  const job = {id:randomUUID(),filename,status:'uploading'};
+  uploadJobs.set(job.id,job);
+  let folder;
+  try {
+    folder = await mkdtemp(join(tmpdir(),'beauty-upload-'));
+    const target = join(folder,'video');
+    let bytes = 0;
+    const limiter = new Transform({transform(chunk,_encoding,done) {
+      bytes += chunk.length;
+      if (bytes > maxUploadBytes) return done(Object.assign(new Error('The upload limit is 200 MB.'),{status:413}));
+      done(null,chunk);
+    }});
+    await pipeline(req,limiter,createWriteStream(target));
+    if (bytes !== expected) fail(400,'The upload was incomplete. Try again.');
+    const body = new FormData();
+    body.append('method','direct');
+    body.append('enable_hls','true');
+    body.append('file',await openAsBlob(target,{type:mime}),filename);
+    const asset = await twelve('/assets',{method:'POST',body,timeout:120000});
+    if (!asset._id) fail(502,'TwelveLabs did not return a video asset ID.');
+    job.assetId = asset._id;
+    job.status = 'processing';
+    void finishUpload(job);
+    return job;
+  } catch (error) {
+    uploadJobs.delete(job.id);
+    throw error;
+  } finally {
+    if (folder) await rm(folder,{recursive:true,force:true}).catch(()=>{});
+  }
+}
+
 async function staticFile(req,res,path) {
   const file = path === '/hls.js' ? join(root,'node_modules/hls.js/dist/hls.min.js') : join(root,'public',path === '/' ? 'index.html' : path);
   if (path !== '/' && !/^\/(?:[\w-]+\.(?:js|css)|demo\/[1-6]\.(?:jpg|mp4))$/.test(path)) fail(404,'Page not found.');
@@ -417,14 +511,21 @@ http.createServer(async (req,res) => {
   res.setHeader('referrer-policy','no-referrer');
   try {
     const {pathname,searchParams} = new URL(req.url,'http://localhost');
-    if (req.method !== 'GET' && !(req.method === 'POST' && pathname === '/api/insights')) fail(405,'Method not allowed.');
+    if (req.method !== 'GET' && !(req.method === 'POST' && ['/api/insights','/api/uploads'].includes(pathname))) fail(405,'Method not allowed.');
     if (pathname !== '/healthz' && accessHash && !timingSafeEqual(digest(req.headers.authorization || ''),accessHash)) {
       res.writeHead(401,{'www-authenticate':'Basic realm="Beauty Library", charset="UTF-8"','cache-control':'no-store'});
       res.end('Team sign-in required.');
       return;
     }
     if (pathname.startsWith('/api/') && req.headers['sec-fetch-site'] === 'cross-site') fail(403,'Use the application to make this request.');
-    if (pathname === '/api/insights') {
+    if (pathname === '/api/uploads') {
+      if (req.method === 'POST') json(res,await uploadFootage(req,searchParams));
+      else {
+        const job = uploadJobs.get(searchParams.get('id'));
+        if (!job) fail(404,'Upload status expired or the service restarted.');
+        json(res,job);
+      }
+    } else if (pathname === '/api/insights') {
       if (req.method !== 'POST') fail(405,'Method not allowed.');
       json(res,await askInsights(req));
     } else if (pathname === '/api/insight-video') {
@@ -433,7 +534,7 @@ http.createServer(async (req,res) => {
       if (!/^ksi_[\w-]{1,90}$/.test(id)) fail(400,'Invalid evidence video identifier.');
       json(res,await storeAsset(id,'/knowledge-stores/' + encodeURIComponent(insightsStore)));
     } else if (pathname === '/healthz') json(res,{ok:true});
-    else if (pathname === '/api/config') json(res,{mode:live?'live':'demo',facets,insightsEnabled,visualFacets:live&&!store,defaultConfidence:live&&!store?defaultConfidence:null,demoSkus:Object.fromEntries(Object.entries(demoSkus).map(([sku,rule]) => [sku,rule.label]))});
+    else if (pathname === '/api/config') json(res,{mode:live?'live':'demo',facets,insightsEnabled,uploadsEnabled,maxUploadBytes,visualFacets:live&&!store,defaultConfidence:live&&!store?defaultConfidence:null,demoSkus:Object.fromEntries(Object.entries(demoSkus).map(([sku,rule]) => [sku,rule.label]))});
     else if (pathname === '/api/results') json(res,await results(searchParams));
     else if (pathname === '/api/video') json(res,await videoFor(searchParams.get('id') || ''));
     else await staticFile(req,res,pathname);
