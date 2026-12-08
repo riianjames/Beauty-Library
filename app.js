@@ -1,0 +1,326 @@
+const $ = id => document.getElementById(id);
+const player = $('player');
+const query = $('query');
+const filters = {};
+let config, view = 'clip', cursor, rows = [], selected, asset, duration = 0, hls;
+let searchSequence = 0, selectionSequence = 0, activeMoment = null;
+let submittedQuery = '', searchController, detailController;
+
+async function request(path, params = {}, signal) {
+  const response = await fetch('/api/' + path + '?' + new URLSearchParams(params), {signal});
+  if (!response.ok) {
+    const info = await response.json().catch(() => ({}));
+    throw new Error(info.error || 'Request failed.');
+  }
+  return response;
+}
+
+function node(tag, label, className) {
+  const element = document.createElement(tag);
+  if (label !== undefined) element.textContent = label;
+  if (className) element.className = className;
+  return element;
+}
+
+function button(label, action) {
+  const btn = node('button',label);
+  btn.type = 'button';
+  btn.addEventListener('click',action);
+  return btn;
+}
+
+function clock(value = 0) {
+  const hundredths = Math.floor(Math.max(0,value)*100 + 0.00001);
+  const min = Math.floor(hundredths/6000);
+  const sec = String(Math.floor(hundredths/100)%60).padStart(2,'0');
+  return min + ':' + sec + '.' + String(hundredths%100).padStart(2,'0');
+}
+
+function renderFacets() {
+  $('facets').replaceChildren();
+  const labels = {format:'Format',category:'Product category',attribute:'Visual attribute',campaign:'Campaign',sku:'Featured SKUs'};
+  for (const [field, values] of Object.entries(config.facets)) {
+    if (field === 'sku' && !values.length) continue;
+    const group = node('section',undefined,'facet');
+    group.append(node('h3',labels[field]));
+    if (config.visualFacets && ['format','category','attribute'].includes(field)) {
+      group.title = 'Search what TwelveLabs can see in the footage';
+    }
+    if (config.visualFacets && field === 'campaign') group.title = 'Matches the campaign label stored in TwelveLabs';
+    if (!values.length && field === 'campaign') {
+      const input = node('input');
+      input.placeholder = 'Campaign name';
+      input.setAttribute('aria-label','Campaign name');
+      input.value = filters.campaign || '';
+      input.maxLength = 100;
+      const form = node('form',undefined,'sku-row');
+      const submit = node('button','↵'); submit.setAttribute('aria-label','Apply campaign');
+      form.append(input,submit);
+      form.addEventListener('submit',event => {
+        event.preventDefault();
+        if (input.value.trim()) filters.campaign = input.value.trim();
+        else delete filters.campaign;
+        load();
+      });
+      group.append(form);
+    }
+    for (const value of values) {
+      const option = button(value,() => {
+        if (filters[field] === value) delete filters[field];
+        else filters[field] = value;
+        if (field === 'sku') $('sku').value = filters.sku || '';
+        for (const sibling of group.querySelectorAll('button')) {
+          sibling.setAttribute('aria-pressed',String(sibling.textContent === filters[field]));
+        }
+        load();
+      });
+      option.setAttribute('aria-pressed',String(filters[field] === value));
+      group.append(option);
+    }
+    $('facets').append(group);
+  }
+}
+
+function safeImage(url) {
+  return typeof url === 'string' && (/^https:\/\//.test(url) || /^\/demo\/[1-6]\.jpg$/.test(url));
+}
+
+function renderCards() {
+  $('cards').replaceChildren();
+  $('count').textContent = rows.length ? rows.length + ' shown' : '';
+  for (const row of rows) {
+    const card = button('',() => {
+      select(row);
+      if (matchMedia('(max-width:500px)').matches) $('player-wrap').scrollIntoView({block:'center'});
+    });
+    card.className = 'card';
+    card.setAttribute('aria-pressed',String(row === selected));
+    const thumb = node('span','▷','thumb');
+    if (safeImage(row.thumb)) {
+      const image = node('img');
+      image.src = row.thumb;
+      image.alt = '';
+      image.loading = 'lazy';
+      image.addEventListener('error',() => image.remove());
+      thumb.append(image);
+    }
+    const time = row.full ? clock(row.end) : clock(row.start) + '–' + clock(row.end);
+    thumb.append(node('small',time));
+    const copy = node('span',undefined,'card-copy');
+    copy.append(node('strong',row.title || 'Video ' + row.videoId),
+      node('span',[row.format,row.full ? 'Source video' : view === 'video' ? 'Matching video' : 'Matching moment'].filter(Boolean).join(' · ')));
+    card.append(thumb,copy);
+    $('cards').append(card);
+  }
+  if (!rows.length) {
+    $('cards').append(node('p',cursor ? 'No matches on this page. Load more to continue browsing.' : 'No results. Try broadening your search or clearing a filter.', 'notice'));
+  }
+  $('more').hidden = !cursor;
+}
+
+async function load(append = false) {
+  const current = ++searchSequence;
+  if (!append) {
+    submittedQuery = query.value.trim();
+    rows = []; cursor = undefined;
+    $('cards').replaceChildren(node('p','Searching…','notice'));
+    $('count').textContent = '';
+    $('more').hidden = true;
+  }
+  const hasVisualFilter = config.visualFacets && ['format','category','attribute'].some(field => filters[field]);
+  $('results-title').textContent = submittedQuery || hasVisualFilter ? 'Search results' : 'Library';
+  $('more').disabled = true;
+  searchController?.abort();
+  searchController = new AbortController();
+  try {
+    const params = {q:submittedQuery,view,...filters};
+    if (append && cursor) params.cursor = cursor;
+    const response = await request('results',params,searchController.signal);
+    const result = await response.json();
+    if (current !== searchSequence) return;
+    cursor = result.next;
+    rows.push(...result.rows);
+    renderCards();
+    if (!append && rows.length) select(rows[0]);
+  } catch (error) {
+    if (current !== searchSequence) return;
+    if (append) renderCards();
+    $('cards').append(node('p',error.message,'notice'));
+  } finally { if (current === searchSequence) $('more').disabled = false; }
+}
+
+function status(message = '') { $('status').textContent = message; }
+
+function showEvidence() {
+  const target = $('evidence-content');
+  target.replaceChildren();
+  for (const label of [
+    asset?.campaign && 'Campaign · ' + asset.campaign,
+    asset?.skus?.length && 'Verified asset SKUs · ' + asset.skus.join(', '),
+    asset?.lines?.length && 'Inferred lines · ' + asset.lines.join(', '),
+    asset?.metadataVersion && 'Enrichment model · ' + asset.metadataVersion,
+    selected?.rank && 'Search rank · ' + selected.rank,
+    activeMoment?.observation,
+    activeMoment?.transcript && 'Search transcription · ' + activeMoment.transcript
+  ].filter(Boolean)) target.append(node('p',label));
+  const start = activeMoment?.start ?? 0;
+  const end = activeMoment?.end ?? (duration || asset?.duration || Infinity);
+  for (const item of asset?.evidence || []) {
+    if (!item || !(item.end > start && item.start < end)) continue;
+    const label = [clock(item.start),item.observation,item.source,item.confidence,item.verifiedSku && 'Verified SKU ' + item.verifiedSku].filter(Boolean).join(' · ');
+    target.append(node('p',label));
+  }
+  if (!target.children.length) target.append(node('p','No timestamped evidence is available for this selection.'));
+}
+
+function updateRange() {
+  const start = Math.max(0, activeMoment?.start || 0);
+  const end = Math.min(duration, activeMoment?.end || 0);
+  $('selection').style.left = Math.min(100,start / (duration || 1) * 100) + '%';
+  $('selection').style.width = Math.max(0,(end-start) / (duration || 1) * 100) + '%';
+  showEvidence();
+}
+
+function seek(time) { if (player.readyState) player.currentTime = Math.max(0, Math.min(duration,time)); }
+
+function applyMoment(moment) {
+  activeMoment = moment;
+  seek(moment?.start || 0);
+  updateRange();
+}
+
+function drawMatches(row) {
+  $('matching').replaceChildren();
+  $('markers').replaceChildren();
+  const candidates = row.moments?.length ? row.moments : rows.filter(hit => hit.videoId === row.videoId && !hit.full);
+  const moments = candidates.filter((hit,i) => hit.start >= 0 && hit.start < duration && hit.end > hit.start && candidates.findIndex(m => m.start === hit.start && m.end === hit.end) === i);
+  $('matching').hidden = moments.length < 2;
+  for (const moment of moments) {
+    const marker = button('',() => applyMoment(moment));
+    marker.className = 'marker';
+    marker.setAttribute('aria-label','Jump to ' + clock(moment.start));
+    marker.title = clock(moment.start) + '–' + clock(moment.end);
+    marker.style.left = moment.start/duration*100 + '%';
+    marker.style.width = Math.max(0,(Math.min(duration,moment.end)-moment.start)/duration*100) + '%';
+    $('markers').append(marker);
+    $('matching').append(button(clock(moment.start),() => applyMoment(moment)));
+  }
+}
+
+async function select(row) {
+  const sequence = ++selectionSequence;
+  detailController?.abort();
+  detailController = new AbortController();
+  selected = row;
+  for (const [i,card] of Array.from($('cards').querySelectorAll('.card')).entries()) {
+    card.setAttribute('aria-pressed',String(rows[i] === row));
+  }
+  asset = null;
+  activeMoment = row.full ? null : row;
+  duration = 0;
+  player.pause();
+  hls?.destroy(); hls = null;
+  player.removeAttribute('src');
+  player.removeAttribute('poster');
+  player.load();
+  $('scrub').disabled = true;
+  $('scrub').value = 0;
+  $('position').textContent = clock();
+  $('total').textContent = clock();
+  $('resolution').textContent = '';
+  $('source').textContent = row.title || 'Loading source…';
+  $('matching').hidden = true;
+  $('markers').replaceChildren();
+  $('player-note').hidden = false;
+  $('player-note').textContent = 'Loading source…';
+  status();
+  updateRange();
+  try {
+    const response = await request('video',{id:row.videoId},detailController.signal);
+    const video = await response.json();
+    if (sequence !== selectionSequence) return;
+    asset = video;
+    if (!row.title) { row.title = asset.title; renderCards(); }
+    $('source').textContent = asset.title;
+    if (safeImage(asset.thumb || row.thumb)) player.poster = asset.thumb || row.thumb;
+    if (!asset.playback) {
+      $('player-note').textContent = 'Stream unavailable. Check that this video was indexed with streaming enabled.';
+      showEvidence(); return;
+    }
+    $('player-note').hidden = true;
+    status();
+    const ready = () => {
+      if (sequence !== selectionSequence) return;
+      duration = Number.isFinite(player.duration) ? player.duration : asset.duration;
+      if (!(duration > 0)) return;
+      $('total').textContent = clock(duration);
+      $('scrub').max = duration;
+      $('scrub').disabled = false;
+      $('resolution').textContent = player.videoHeight ? player.videoHeight + 'p' : '';
+      applyMoment(row.full ? null : row);
+      drawMatches(row);
+    };
+    player.onloadedmetadata = ready;
+    player.onerror = () => {
+      if (sequence === selectionSequence && player.currentSrc) {
+        status('The stream could not be played. Select the result again to refresh it.');
+      }
+    };
+    if (config.mode === 'demo' || player.canPlayType('application/vnd.apple.mpegurl')) player.src = asset.playback;
+    else if (window.Hls?.isSupported()) {
+      hls = new window.Hls();
+      hls.on(window.Hls.Events.ERROR,(_event,data) => {
+        if (data.fatal && sequence === selectionSequence) status('The stream could not be loaded. Select the result again to refresh it.');
+      });
+      hls.loadSource(asset.playback);
+      hls.attachMedia(player);
+    } else {
+      $('player-note').hidden = false;
+      $('player-note').textContent = 'This browser cannot play HLS.';
+    }
+  } catch (error) {
+    if (sequence === selectionSequence) $('player-note').textContent = error.message;
+  }
+}
+
+$('search').addEventListener('submit',event => {event.preventDefault(); load();});
+$('sku-form').addEventListener('submit',event => {
+  event.preventDefault();
+  const value = $('sku').value.trim();
+  if (value) filters.sku = value.toUpperCase(); else delete filters.sku;
+  renderFacets(); load();
+});
+$('clear').addEventListener('click',() => {
+  for (const name of Object.keys(filters)) delete filters[name];
+  $('sku').value = '';
+  renderFacets(); load();
+});
+for (const control of document.querySelectorAll('[data-query]')) {
+  control.addEventListener('click',() => {query.value = control.dataset.query; load();});
+}
+for (const control of document.querySelectorAll('[data-view]')) {
+  control.addEventListener('click',() => {
+    view = control.dataset.view;
+    document.querySelectorAll('[data-view]').forEach(item => item.setAttribute('aria-pressed',String(item===control)));
+    load();
+  });
+}
+$('more').addEventListener('click',() => load(true));
+$('scrub').disabled = true;
+$('scrub').addEventListener('input',() => seek(Number($('scrub').value)));
+function syncPlayhead() {
+  $('scrub').value = player.currentTime;
+  $('position').textContent = clock(player.currentTime);
+}
+player.addEventListener('timeupdate',syncPlayhead);
+player.addEventListener('seeked',syncPlayhead);
+
+try {
+  const response = await request('config');
+  config = await response.json();
+  $('mode').textContent = config.mode === 'live' ? 'TwelveLabs connected' : 'Demo library';
+  renderFacets(); load();
+} catch (error) {
+  $('mode').textContent = 'Connection unavailable';
+  $('cards').replaceChildren(node('p',error.message,'notice'));
+}

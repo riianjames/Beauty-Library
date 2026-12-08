@@ -56,7 +56,7 @@ flowchart TD
 | Timestamped evidence | `beauty_evidence_v1` JSON string with start, end, observation, modality and confidence | Pegasus structured analysis. Model and schema version are recorded separately. |
 | Query hit | Source ID, interval, rank and available transcription | Marengo search response |
 
-A text query goes to TwelveLabs search with the selected exact metadata filters. The Moments view requests clip grouping. The Videos view requests video grouping and lets editors jump directly to the matching intervals. A blank query lists ready indexed assets and applies facets to each fetched browse page. **Load more** continues through the library. Semantic queries use native index-wide filtering. Hit intervals come from TwelveLabs and the editor fetches the source on selection.
+In Index mode, format, product category, and visual attribute controls add descriptive cues to the Marengo search. These controls also work without typed text and use the existing indexed footage without new uploads or tags. Results are ranked visual matches. Campaign and verified SKU controls use exact metadata attached to the index. The Moments view requests clip grouping. The Videos view requests video grouping and lets editors jump directly to the matching intervals. A blank query with no visual filters lists ready indexed assets and applies any exact metadata filters to each fetched browse page. **Load more** continues through the library. Semantic queries use native index-wide filtering. Hit intervals come from TwelveLabs and the editor fetches the source on selection.
 
 ## Production decisions for the pilot
 

@@ -27,6 +27,39 @@ const facets = {
   campaign: (process.env.BEAUTY_CAMPAIGNS || (live ? '' : 'Color in Motion,Bare Canvas,Daily Rituals')).split(',').map(s => s.trim()).filter(Boolean)
 };
 const attributes = new Map(facets.attribute.map(s => [s, 'visual_' + s.toLowerCase().replaceAll(' ', '_').replaceAll('-', '_')]));
+const visualPrompts = {
+  format: {
+    Tutorial:'A person teaches a step in a beauty routine, showing how to do it',
+    Demo:'A person demonstrates how a beauty product works or shows its effect',
+    Ad:'A polished promotional beauty video featuring a product',
+    'Before/after':'A beauty result comparison showing the appearance before and after treatment, makeup, or styling'
+  },
+  category: {
+    Makeup:'Makeup products or makeup being applied, such as lipstick, foundation, eye makeup or blush',
+    Skincare:'Facial or body skincare products, or a skincare routine with cleansers, serums or moisturizers',
+    Haircare:'Haircare products or hair being washed, treated, dried or styled'
+  },
+  attribute: {
+    Application:'Someone actively applies a beauty product to skin, lips or hair',
+    'Close-up':'A tightly framed close-up of a face, hair, skin texture or beauty product',
+    Packshot:'A product-focused shot with the packaging, tube, bottle or jar prominently visible',
+    'Natural lighting':'A beauty shot lit by daylight or natural window light',
+    Studio:'A beauty shot on a controlled studio set or against a studio backdrop'
+  }
+};
+
+function indexSearch(query, filters) {
+  const {campaign,sku,...visual} = filters;
+  const prompts = Object.entries(visual).map(([field,value]) => {
+    if (!Object.hasOwn(visualPrompts[field],value)) fail(400,'Unknown search filter.');
+    return visualPrompts[field][value];
+  });
+  return {
+    text:[query,...prompts].filter(Boolean).join('. '),
+    exact:{...(campaign ? {campaign} : {}),...(sku ? {[skuField(sku)]:true} : {})}
+  };
+}
+
 const options = (process.env.TWELVELABS_SEARCH_OPTIONS || 'visual').split(',').map(s => s.trim()).filter(Boolean);
 const modes = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.jpg':'image/jpeg','.mp4':'video/mp4'};
 
@@ -180,7 +213,8 @@ async function results(params) {
       .map(row => ({...row,moments:found.filter(hit => hit.videoId === row.videoId)})) : found;
     return {rows: rows.map(({score,...row},i) => ({...row,rank:query ? i+1 : null})), next:null};
   }
-  if (!query) {
+  const search = indexSearch(query,filters);
+  if (!search.text) {
     const page = Number(token || 1);
     if (!Number.isInteger(page) || page < 1) fail(400,'Invalid library page.');
     const data = await twelve(indexPath + '/indexed-assets?' + new URLSearchParams({page,page_limit:24}));
@@ -198,10 +232,10 @@ async function results(params) {
   } else {
     const form = new FormData();
     for (const [field, value] of Object.entries({
-      index_id:index, query_text:query, group_by:view, page_limit:'18', include_user_metadata:'true'
+      index_id:index, query_text:search.text, group_by:view, page_limit:'18', include_user_metadata:'true'
     })) form.append(field,value);
     for (const modality of options) form.append('search_options',modality);
-    if (Object.keys(filters).length) form.append('filter',JSON.stringify(searchFilter(filters)));
+    if (Object.keys(search.exact).length) form.append('filter',JSON.stringify(search.exact));
     data = await twelve('/search',{method:'POST',body:form});
   }
   const rows = (Array.isArray(data.data) ? data.data : data.data ? [data.data] : []).map(result => {
@@ -253,7 +287,7 @@ http.createServer(async (req,res) => {
     }
     if (pathname.startsWith('/api/') && req.headers['sec-fetch-site'] === 'cross-site') fail(403,'Use the application to make this request.');
     if (pathname === '/healthz') json(res,{ok:true});
-    else if (pathname === '/api/config') json(res,{mode:live?'live':'demo',facets});
+    else if (pathname === '/api/config') json(res,{mode:live?'live':'demo',facets,visualFacets:live&&!store});
     else if (pathname === '/api/results') json(res,await results(searchParams));
     else if (pathname === '/api/video') json(res,await videoFor(searchParams.get('id') || ''));
     else await staticFile(req,res,pathname);
