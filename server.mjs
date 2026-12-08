@@ -19,11 +19,18 @@ if (live && (process.env.RENDER === 'true' || process.env.HOST === '0.0.0.0') &&
 const digest = value => createHash('sha256').update(value).digest();
 const accessHash = accessPassword && digest('Basic ' + Buffer.from('beauty:' + accessPassword).toString('base64'));
 const root = fileURLToPath(new URL('.', import.meta.url));
+const demoSkus = {
+  '001': { label:'Red lipstick', prompt:'Red lipstick visible, shown as a product, swatched, or applied to lips',
+           fixture:/red lipstick/i },
+  '002': { label:'Aqua Luxe', prompt:'The Aqua Luxe product, with the name Aqua Luxe visible on its packaging, in on-screen text, or mentioned by name',
+           fixture:/aqua luxe/i }
+};
+const demoSkuFor = sku => Object.hasOwn(demoSkus, sku) ? demoSkus[sku] : null;
 const facets = {
   format: ['Tutorial','Demo','Ad','Before/after'],
   category: ['Makeup','Skincare','Haircare'],
   attribute: ['Application','Close-up','Packshot','Natural lighting','Studio'],
-  sku: (process.env.BEAUTY_FEATURED_SKUS || (live ? '' : 'VR-402,SV-201,DD-014')).split(',').map(s => s.trim()).filter(Boolean),
+  sku: [...new Set([...Object.keys(demoSkus), ...(process.env.BEAUTY_FEATURED_SKUS || (live ? '' : 'VR-402,SV-201,DD-014')).split(',').map(s => s.trim().toUpperCase()).filter(Boolean)])],
   campaign: (process.env.BEAUTY_CAMPAIGNS || (live ? '' : 'Color in Motion,Bare Canvas,Daily Rituals')).split(',').map(s => s.trim()).filter(Boolean)
 };
 const attributes = new Map(facets.attribute.map(s => [s, 'visual_' + s.toLowerCase().replaceAll(' ', '_').replaceAll('-', '_')]));
@@ -200,12 +207,14 @@ async function results(params) {
   if (query.length > 600) fail(400,'Use a query of 600 characters or fewer.');
   const view = params.get('view') === 'video' ? 'video' : 'clip';
   const filters = applied(params);
+  const demoSku = demoSkuFor(filters.sku);
+  if (demoSku) delete filters.sku;
   const token = params.get('cursor');
-  if (store) return storeResults(query,view,filters,token);
+  if (store) return storeResults([query,demoSku?.prompt].filter(Boolean).join('. '),view,filters,token);
   if (!live) {
     const terms = query.toLowerCase().match(/[a-z0-9-]+/g)?.filter(s => s.length > 2 && !['find','show','the','with','where','and','for','video','videos','featuring','across','just','moments','which'].includes(s)) || [];
     const found = demos.filter(v => matches(v,filters)).flatMap(video =>
-      video.moments.map(moment => {
+      video.moments.filter(moment => !demoSku || demoSku.fixture.test(video.title + ' ' + moment.observation)).map(moment => {
         const haystack = [video.title,video.category,video.format,video.campaign,...video.skus,moment.observation].join(' ').toLowerCase();
         return {...moment, videoId: video.id, title: video.title, thumb: video.thumb, format: video.format, score: terms.filter(term => haystack.includes(term)).length};
       })).filter(row => !terms.length || row.score > 0).sort((a,b) => b.score - a.score);
@@ -213,7 +222,7 @@ async function results(params) {
       .map(row => ({...row,moments:found.filter(hit => hit.videoId === row.videoId)})) : found;
     return {rows: rows.map(({score,...row},i) => ({...row,rank:query ? i+1 : null})), next:null};
   }
-  const search = indexSearch(query,filters);
+  const search = indexSearch([query,demoSku?.prompt].filter(Boolean).join('. '),filters);
   if (!search.text) {
     const page = Number(token || 1);
     if (!Number.isInteger(page) || page < 1) fail(400,'Invalid library page.');
@@ -287,7 +296,7 @@ http.createServer(async (req,res) => {
     }
     if (pathname.startsWith('/api/') && req.headers['sec-fetch-site'] === 'cross-site') fail(403,'Use the application to make this request.');
     if (pathname === '/healthz') json(res,{ok:true});
-    else if (pathname === '/api/config') json(res,{mode:live?'live':'demo',facets,visualFacets:live&&!store});
+    else if (pathname === '/api/config') json(res,{mode:live?'live':'demo',facets,visualFacets:live&&!store,demoSkus:Object.fromEntries(Object.entries(demoSkus).map(([sku,rule]) => [sku,rule.label]))});
     else if (pathname === '/api/results') json(res,await results(searchParams));
     else if (pathname === '/api/video') json(res,await videoFor(searchParams.get('id') || ''));
     else await staticFile(req,res,pathname);
