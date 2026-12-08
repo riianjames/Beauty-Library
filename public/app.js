@@ -438,6 +438,83 @@ $('export-form').addEventListener('submit',event => {
   $('done-export').focus();
 });
 
+const uploadStatus = $('upload-status');
+const uploadSubmit = $('upload-submit');
+const openUploaded = $('open-uploaded');
+let completedUpload;
+const uploadSessionKey = 'beauty-library-ingest-job';
+
+async function followUpload(id) {
+  uploadSubmit.disabled = true;
+  let failures = 0;
+  try {
+    for (;;) {
+      try {
+        const response = await request('uploads',{id});
+        const job = await response.json();
+        failures = 0;
+        if (job.status === 'ready' || job.status === 'failed') {
+          sessionStorage.removeItem(uploadSessionKey);
+          if (job.status === 'failed') {
+            uploadStatus.textContent = [job.error,job.assetId && 'TwelveLabs asset ID: ' + job.assetId].filter(Boolean).join(' ');
+          } else {
+            completedUpload = job;
+            uploadStatus.textContent = job.filename + ' is ready in the creative index.';
+            openUploaded.hidden = false;
+            $('upload-form').reset();
+          }
+          return;
+        }
+        uploadStatus.textContent = job.status === 'indexing' ? 'Indexing footage for search…' : 'TwelveLabs is processing the upload…';
+      } catch (error) {
+        if (/status expired/.test(error.message)) {
+          sessionStorage.removeItem(uploadSessionKey);
+          throw error;
+        }
+        if (++failures >= 3) throw error;
+        uploadStatus.textContent = 'Reconnecting to upload status…';
+      }
+      await new Promise(resolve => setTimeout(resolve,2500));
+    }
+  } catch (error) {
+    uploadStatus.textContent = error.message;
+  } finally {
+    uploadSubmit.disabled = false;
+  }
+}
+
+$('upload-form').addEventListener('submit',async event => {
+  event.preventDefault();
+  if (uploadSubmit.disabled) return;
+  const video = $('upload-file').files[0];
+  if (!video) return;
+  if (video.size < 1 || video.size > config.maxUploadBytes) {
+    uploadStatus.textContent = 'Choose a non-empty video up to 200 MB.';
+    return;
+  }
+  uploadSubmit.disabled = true;
+  openUploaded.hidden = true;
+  uploadStatus.textContent = 'Uploading ' + video.name + '…';
+  let job;
+  try {
+    const response = await fetch('/api/uploads?' + new URLSearchParams({filename:video.name}),{
+      method:'POST',headers:{'content-type':'application/octet-stream'},body:video
+    });
+    job = await response.json().catch(() => ({}));
+    if (!response.ok || !job.id) throw new Error(job.error || 'The upload could not be confirmed. Check TwelveLabs before retrying.');
+    sessionStorage.setItem(uploadSessionKey,job.id);
+  } catch (error) {
+    uploadStatus.textContent = error.message;
+    uploadSubmit.disabled = false;
+    return;
+  }
+  await followUpload(job.id);
+});
+
+openUploaded.addEventListener('click',() => {
+  if (completedUpload) select({videoId:completedUpload.videoId,title:completedUpload.filename,full:true});
+});
+
 $('search').addEventListener('submit',event => {event.preventDefault(); load();});
 $('verify-confidence').addEventListener('change',event => {
   const enabled = event.target.checked;
@@ -485,6 +562,12 @@ player.addEventListener('seeked',syncPlayhead);
 try {
   const response = await request('config');
   config = await response.json();
+  $('upload-panel').hidden = !config.uploadsEnabled;
+  const uploadId = config.uploadsEnabled && sessionStorage.getItem(uploadSessionKey);
+  if (uploadId) {
+    $('upload-panel').open = true;
+    followUpload(uploadId);
+  }
   $('insights').hidden = !config.insightsEnabled;
   if (Number.isInteger(config.defaultConfidence)) {
     minimumConfidence = config.defaultConfidence;

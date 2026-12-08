@@ -29,6 +29,16 @@
   <p id="insight-status" role="status"></p>
   <div id="insight-answer"></div>
 </details>
+<details id="upload-panel" hidden>
+  <summary>Upload footage</summary>
+  <p>Upload an MP4, MOV, or WebM up to 200 MB. Beauty Library automatically adds it to the creative index.</p>
+  <form id="upload-form">
+    <label for="upload-file">Video file</label>
+    <div class="sku-row"><input id="upload-file" type="file" accept=".mp4,.mov,.webm" required><button class="primary" id="upload-submit">Upload and index</button></div>
+  </form>
+  <p id="upload-status" role="status"></p>
+  <button id="open-uploaded" type="button" hidden>Open uploaded video</button>
+</details>
 <div class="workspace">
 <aside class="filters" aria-label="Search filters">
   <div class="filter-head"><h2>Filters</h2><button id="clear" class="link">Clear</button></div>
