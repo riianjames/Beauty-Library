@@ -65,15 +65,17 @@ function renderFacets() {
       group.append(form);
     }
     for (const value of values) {
-      const option = button(value,() => {
+      const demoLabel = field === 'sku' && config.demoSkus?.[value];
+      const option = button(demoLabel ? value + ' · ' + demoLabel + ' (demo)' : value,() => {
         if (filters[field] === value) delete filters[field];
         else filters[field] = value;
         if (field === 'sku') $('sku').value = filters.sku || '';
         for (const sibling of group.querySelectorAll('button')) {
-          sibling.setAttribute('aria-pressed',String(sibling.textContent === filters[field]));
+          sibling.setAttribute('aria-pressed',String(sibling.dataset.value === filters[field]));
         }
         load();
       });
+      option.dataset.value = value;
       option.setAttribute('aria-pressed',String(filters[field] === value));
       group.append(option);
     }
@@ -128,7 +130,7 @@ async function load(append = false) {
     $('more').hidden = true;
   }
   const hasVisualFilter = config.visualFacets && ['format','category','attribute'].some(field => filters[field]);
-  $('results-title').textContent = submittedQuery || hasVisualFilter ? 'Search results' : 'Library';
+  $('results-title').textContent = submittedQuery || hasVisualFilter || (filters.sku && config.demoSkus?.[filters.sku]) ? 'Search results' : 'Library';
   $('more').disabled = true;
   searchController?.abort();
   searchController = new AbortController();
