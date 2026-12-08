@@ -251,7 +251,7 @@ function scoreCandidate(row, query, assets) {
   return job;
 }
 
-async function scoreSearchRows(rows, query, minimum, view) {
+async function scoreSearchRows(rows, query, minimum) {
   const assets = new Map();
   const verified = [];
   let unavailable = 0;
@@ -266,13 +266,16 @@ async function scoreSearchRows(rows, query, minimum, view) {
       else belowThreshold++;
     }
   }
-  if (view === 'clip') return {rows:verified,unavailable,belowThreshold};
+  return {rows:verified,unavailable,belowThreshold};
+}
+
+function groupSearchRows(rows) {
   const byVideo = new Map();
-  for (const clip of verified) {
+  for (const clip of rows) {
     if (!byVideo.has(clip.videoId)) byVideo.set(clip.videoId,{...clip,moments:[]});
     byVideo.get(clip.videoId).moments.push(clip);
   }
-  return {rows:[...byVideo.values()],unavailable,belowThreshold};
+  return [...byVideo.values()];
 }
 
 async function results(params) {
@@ -296,7 +299,8 @@ async function results(params) {
     return {rows: rows.map(({score,...row},i) => ({...row,rank:query ? i+1 : null})), next:null};
   }
   const search = indexSearch([query,demoSku?.prompt].filter(Boolean).join('. '),filters);
-  const minimum = confidenceThreshold(params);
+  const verifyConfidence = params.get('verifyConfidence') === '1';
+  const minimum = verifyConfidence ? confidenceThreshold(params) : null;
   if (!search.text) {
     const page = Number(token || 1);
     if (!Number.isInteger(page) || page < 1) fail(400,'Invalid library page.');
@@ -315,7 +319,7 @@ async function results(params) {
   } else {
     const form = new FormData();
     for (const [field, value] of Object.entries({
-      index_id:index, query_text:search.text, group_by:'clip', page_limit:'8', include_user_metadata:'true'
+      index_id:index, query_text:search.text, group_by:'clip', page_limit:verifyConfidence ? '4' : '18', include_user_metadata:'true'
     })) form.append(field,value);
     for (const modality of options) form.append('search_options',modality);
     if (Object.keys(search.exact).length) form.append('filter',JSON.stringify(search.exact));
@@ -333,7 +337,8 @@ async function results(params) {
       moments:clips.map(clip => ({start:clip.start,end:clip.end,transcript:clip.transcription}))
     };
   }).filter(row => row.videoId && Number.isFinite(row.start) && row.end > row.start);
-  return {...await scoreSearchRows(rows,search.text,minimum,view),minimum,
+  const result = verifyConfidence ? await scoreSearchRows(rows,search.text,minimum) : {rows};
+  return {...result,rows:view === 'video' ? groupSearchRows(result.rows) : result.rows,minimum,
     next:data.page_info?.next_page_token || data.page_info?.next_token || null};
 }
 
