@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: beauty-library
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
