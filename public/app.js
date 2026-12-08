@@ -242,6 +242,7 @@ async function select(row) {
   asset = null;
   activeMoment = row.full ? null : row;
   duration = 0;
+  $('open-export').disabled = true;
   player.pause();
   hls?.destroy(); hls = null;
   player.removeAttribute('src');
@@ -276,7 +277,8 @@ async function select(row) {
     const ready = () => {
       if (sequence !== selectionSequence) return;
       duration = Number.isFinite(player.duration) ? player.duration : asset.duration;
-      if (!(duration > 0)) return;
+      if (!Number.isFinite(duration) || duration <= 0) return;
+      $('open-export').disabled = false;
       $('total').textContent = clock(duration);
       $('scrub').max = duration;
       $('scrub').disabled = false;
@@ -371,6 +373,70 @@ function openInsightVideo(citation) {
   select({...citation,videoId:citation.id,insight:true});
   $('player-wrap').scrollIntoView({block:'center'});
 }
+
+const exportDialog = $('export-dialog');
+const exportStart = $('export-start');
+const exportEnd = $('export-end');
+const exportSubmit = $('simulate-export');
+const exportResult = $('export-result');
+
+function updateExportRange() {
+  const start = Number(exportStart.value);
+  const end = Number(exportEnd.value);
+  const valid = exportStart.value !== '' && exportEnd.value !== '' && start >= 0 && end <= Number(exportEnd.max)
+    && Math.round((end-start)*100) >= 1;
+  $('export-summary').textContent = valid
+    ? clock(start) + '–' + clock(end) + ' · ' + (end-start).toFixed(2) + ' seconds'
+    : 'Choose an out point after the in point.';
+  exportSubmit.disabled = !valid;
+  return valid;
+}
+
+$('open-export').addEventListener('click',() => {
+  if (!asset || !Number.isFinite(duration) || duration <= 0) return;
+  const max = Math.floor(duration*100)/100;
+  if (max < 0.01) return;
+  player.pause();
+  $('export-form').reset();
+  $('export-source').textContent = asset.title;
+  $('export-name').value = asset.title.replace(/\.[a-z0-9]{2,5}$/i,'').replace(/[^a-z0-9]+/gi,'-')
+    .replace(/^-|-$/g,'').slice(0,85) || 'beauty-clip';
+  exportStart.max = exportEnd.max = max.toFixed(2);
+  const start = Math.max(0,Math.min(activeMoment?.start || 0,max-0.01));
+  const end = Math.max(start+0.01,Math.min(activeMoment?.end || 15,max));
+  exportStart.value = start.toFixed(2);
+  exportEnd.value = end.toFixed(2);
+  $('export-settings').hidden = false;
+  $('cancel-export').hidden = false;
+  $('done-export').hidden = true;
+  exportSubmit.hidden = false;
+  exportResult.textContent = 'This preview simulates an export. No file will be created.';
+  updateExportRange();
+  exportDialog.showModal();
+});
+
+for (const input of [exportStart,exportEnd]) input.addEventListener('input',updateExportRange);
+for (const id of ['close-export','cancel-export','done-export']) {
+  $(id).addEventListener('click',() => exportDialog.close());
+}
+$('export-form').addEventListener('submit',event => {
+  event.preventDefault();
+  if (!updateExportRange()) return;
+  const filename = $('export-name').value.trim().replace(/\.mp4$/i,'');
+  if (!filename) {
+    exportResult.textContent = 'Enter a file name for the preview.';
+    return;
+  }
+  const preset = $('export-preset').value;
+  const range = $('export-summary').textContent;
+  $('export-settings').hidden = true;
+  $('cancel-export').hidden = true;
+  exportSubmit.hidden = true;
+  $('done-export').hidden = false;
+  exportResult.textContent = 'Simulated export complete. ' + filename + '.mp4 · ' + preset + ' · ' + range +
+    '. No file was created.';
+  $('done-export').focus();
+});
 
 $('search').addEventListener('submit',event => {event.preventDefault(); load();});
 $('verify-confidence').addEventListener('change',event => {

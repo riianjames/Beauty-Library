@@ -50,11 +50,42 @@
   <div id="markers" aria-label="Matching ranges"></div>
   <div class="times"><span id="position">0:00.00</span><span id="total">0:00.00</span></div>
   <div id="matching" hidden></div>
+  <button class="primary" id="open-export" type="button" disabled>Export clip</button>
   <p id="status" role="status"></p>
   <details id="evidence"><summary>Match evidence</summary><div id="evidence-content"></div></details>
   </div>
 </aside>
 </div>
 </main>
+<dialog id="export-dialog" aria-labelledby="export-heading">
+  <form method="dialog" id="export-form">
+    <header class="export-header">
+      <div><span class="export-kicker">Demo preview</span><h2 id="export-heading">Export clip</h2></div>
+      <button type="button" id="close-export" aria-label="Close export">×</button>
+    </header>
+    <p id="export-source"></p>
+    <div id="export-settings">
+      <label for="export-name">File name</label>
+      <div class="export-filename"><input id="export-name" required maxlength="100"><span>.mp4</span></div>
+      <label for="export-preset">Premiere preset</label>
+      <select id="export-preset">
+        <option>Match source · H.264</option>
+        <option>1080p · H.264</option>
+        <option>720p · H.264</option>
+      </select>
+      <div class="export-range">
+        <label for="export-start">In point (seconds)<input type="number" id="export-start" required min="0" step="0.01"></label>
+        <label for="export-end">Out point (seconds)<input type="number" id="export-end" required min="0" step="0.01"></label>
+      </div>
+      <p id="export-summary"></p>
+    </div>
+    <p id="export-result" role="status">This preview simulates an export. No file will be created.</p>
+    <footer class="export-actions">
+      <button type="button" id="cancel-export">Cancel</button>
+      <button type="submit" class="primary" id="simulate-export">Simulate export</button>
+      <button type="button" id="done-export" class="primary" hidden>Done</button>
+    </footer>
+  </form>
+</dialog>
 </body>
 </html>
