@@ -14,6 +14,21 @@
   <form id="search"><label for="query" class="sr">Describe the footage you want</label><span aria-hidden="true" class="lens"></span><input id="query" maxlength="600" placeholder="Describe a shot, product, or action"><button class="primary">Search</button></form>
   <div class="suggestions"><span>Try</span><button data-query="Red lipstick tutorial in natural light">Red lipstick tutorial</button><button data-query="Close-up of foundation application">Foundation close-up</button><button data-query="Product packshot">Product packshot</button></div>
 </section>
+<details id="insights" hidden>
+  <summary>Business Insights · Jockey</summary>
+  <p id="insight-scope">Ask about patterns in the Beauty Brand footage. Answers cite the moments Jockey used.</p>
+  <form id="insight-form">
+    <label for="insight-question">Question about the footage</label>
+    <div class="sku-row"><input id="insight-question" required minlength="4" maxlength="1000" placeholder="How are the products demonstrated?"><button id="ask-insights" class="primary">Ask Jockey</button></div>
+  </form>
+  <div class="suggestions" id="insight-examples">
+    <button type="button" data-insight="Compare how red lipstick and Aqua Luxe are presented. Cite examples of each and note gaps in the footage.">Compare product positioning</button>
+    <button type="button" data-insight="What product claims or benefits are stated or shown in the footage? Cite each example and separate claims from demonstrations.">Audit product claims</button>
+    <button type="button" data-insight="Identify recurring creative hooks and product demonstration formats. What coverage gaps should the next shoot address? Cite examples.">Find creative patterns and gaps</button>
+  </div>
+  <p id="insight-status" role="status"></p>
+  <div id="insight-answer"></div>
+</details>
 <div class="workspace">
 <aside class="filters" aria-label="Search filters">
   <div class="filter-head"><h2>Filters</h2><button id="clear" class="link">Clear</button></div>

@@ -260,7 +260,7 @@ async function select(row) {
   status();
   updateRange();
   try {
-    const response = await request('video',{id:row.videoId},detailController.signal);
+    const response = await request(row.insight ? 'insight-video' : 'video',{id:row.videoId},detailController.signal);
     const video = await response.json();
     if (sequence !== selectionSequence) return;
     asset = video;
@@ -305,6 +305,71 @@ async function select(row) {
   } catch (error) {
     if (sequence === selectionSequence) $('player-note').textContent = error.message;
   }
+}
+
+for (const example of $('insight-examples').querySelectorAll('[data-insight]')) {
+  example.addEventListener('click',() => {
+    $('insight-question').value = example.dataset.insight;
+    $('insight-question').focus();
+  });
+}
+$('insight-form').addEventListener('submit',async event => {
+  event.preventDefault();
+  const submit = $('ask-insights');
+  if (submit.disabled) return;
+  const state = $('insight-status');
+  const output = $('insight-answer');
+  submit.disabled = true;
+  state.textContent = 'Jockey is reviewing the footage…';
+  output.replaceChildren();
+  try {
+    const response = await fetch('/api/insights',{
+      method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({question:$('insight-question').value})
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || 'Jockey could not complete this question.');
+    for (const [partIndex,text] of data.parts.entries()) {
+      const block = node('div');
+      block.style.whiteSpace = 'pre-wrap';
+      const citations = data.citations.filter(c => c.partIndex === partIndex).sort((a,b) => a.from-b.from);
+      const characters = Array.from(text);
+      let offset = 0;
+      for (const citation of citations) {
+        if (!Number.isInteger(citation.from) || !Number.isInteger(citation.to) ||
+            citation.from < offset || citation.to <= citation.from || citation.to > characters.length) continue;
+        block.append(characters.slice(offset,citation.from).join(''));
+        const link = button(characters.slice(citation.from,citation.to).join(''),() => openInsightVideo(citation));
+        link.setAttribute('aria-label',citation.title + ' at ' + clock(citation.start));
+        block.append(link);
+        offset = citation.to;
+      }
+      block.append(characters.slice(offset).join(''));
+      output.append(block);
+    }
+    if (data.citations.length) {
+      output.append(node('h3','Evidence'));
+      const sources = node('ul');
+      for (const citation of data.citations) {
+        const item = node('li');
+        item.append(button(citation.title + ' · ' + clock(citation.start) + '–' + clock(citation.end),
+          () => openInsightVideo(citation)));
+        sources.append(item);
+      }
+      output.append(sources);
+    }
+    state.textContent = data.incomplete ? 'Jockey returned a partial answer.' :
+      data.citations.length ? '' : 'Jockey returned no timestamped video evidence.';
+  } catch (error) {
+    state.textContent = error.message;
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+function openInsightVideo(citation) {
+  select({...citation,videoId:citation.id,insight:true});
+  $('player-wrap').scrollIntoView({block:'center'});
 }
 
 $('search').addEventListener('submit',event => {event.preventDefault(); load();});
@@ -354,6 +419,7 @@ player.addEventListener('seeked',syncPlayhead);
 try {
   const response = await request('config');
   config = await response.json();
+  $('insights').hidden = !config.insightsEnabled;
   if (Number.isInteger(config.defaultConfidence)) {
     minimumConfidence = config.defaultConfidence;
     $('min-confidence').value = minimumConfidence;
