@@ -43,6 +43,10 @@ function renderFacets() {
     if (field === 'sku' && !values.length) continue;
     const group = node('section',undefined,'facet');
     group.append(node('h3',labels[field]));
+    if (config.visualFacets && ['format','category','attribute'].includes(field)) {
+      group.title = 'Search what TwelveLabs can see in the footage';
+    }
+    if (config.visualFacets && field === 'campaign') group.title = 'Matches the campaign label stored in TwelveLabs';
     if (!values.length && field === 'campaign') {
       const input = node('input');
       input.placeholder = 'Campaign name';
@@ -123,7 +127,8 @@ async function load(append = false) {
     $('count').textContent = '';
     $('more').hidden = true;
   }
-  $('results-title').textContent = submittedQuery ? 'Search results' : 'Library';
+  const hasVisualFilter = config.visualFacets && ['format','category','attribute'].some(field => filters[field]);
+  $('results-title').textContent = submittedQuery || hasVisualFilter ? 'Search results' : 'Library';
   $('more').disabled = true;
   searchController?.abort();
   searchController = new AbortController();
@@ -136,7 +141,7 @@ async function load(append = false) {
     cursor = result.next;
     rows.push(...result.rows);
     renderCards();
-    if (rows.length && !selected) select(rows[0]);
+    if (!append && rows.length) select(rows[0]);
   } catch (error) {
     if (current !== searchSequence) return;
     if (append) renderCards();
