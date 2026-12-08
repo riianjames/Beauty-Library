@@ -486,8 +486,8 @@ async function uploadFootage(req, params) {
 }
 
 async function staticFile(req,res,path) {
-  const file = path === '/hls.js' ? join(root,'node_modules/hls.js/dist/hls.min.js') : join(root,'public',path === '/' ? 'index.html' : path);
-  if (path !== '/' && !/^\/(?:[\w-]+\.(?:js|css)|demo\/[1-6]\.(?:jpg|mp4))$/.test(path)) fail(404,'Page not found.');
+  const file = path === '/hls.js' ? join(root,'node_modules/hls.js/dist/hls.min.js') : join(root,'public',path === '/' ? 'index.html' : path === '/tour' ? 'tour.html' : path);
+  if (path !== '/' && path !== '/tour' && !/^\/(?:[\w-]+\.(?:js|css)|demo\/[1-6]\.(?:jpg|mp4))$/.test(path)) fail(404,'Page not found.');
   const info = await stat(file).catch(() => fail(404,'File not found.'));
   const headers = {'content-type':modes[extname(file)],'accept-ranges':'bytes'};
   const range = req.headers.range;
