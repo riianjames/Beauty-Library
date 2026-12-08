@@ -4,24 +4,25 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Beauty Library</title><link rel="stylesheet" href="/style.css">
 <style>
-.mast-actions{display:flex;align-items:center;gap:12px;white-space:nowrap}
-@media(max-width:520px){.mast-actions{gap:6px}.mast-actions button{font-size:12px;padding:5px 7px}}
-@media(max-width:390px){.mast-actions #mode{display:none}}
+.mast-brand{display:flex;align-items:center;gap:14px;min-width:0;white-space:nowrap}
+.mast-brand form{margin:0}
+@media(max-width:520px){.mast-brand{gap:8px}.mast-brand button{font-size:12px;padding:5px 7px}}
+@media(max-width:390px){.mast-brand{gap:6px}.mast-brand .brand{font-size:16px}.mast-brand .mark{width:30px;height:30px;font-size:20px}.mast-brand button{font-size:11px;padding:5px 6px}#mode{display:none}}
 </style>
 <script defer src="/hls.js"></script><script type="module" src="/app.js"></script>
 </head>
 <body>
-<header class="mast"><a href="/" class="brand"><span class="mark" aria-hidden="true">✳︎</span> Beauty Library</a><div class="mast-actions"><form action="/tour" target="_blank" rel="noopener"><button type="submit" class="primary" aria-label="Launch Tour (opens in a new tab)">Launch Tour</button></form><span id="mode">Connecting…</span></div></header>
+<header class="mast"><div class="mast-brand"><a href="/" class="brand"><span class="mark" aria-hidden="true">✳︎</span> Beauty Library</a><form action="/tour" target="_blank" rel="noopener"><button type="submit" class="primary" aria-label="Launch Tour (opens in a new tab)">Launch Tour</button></form></div><span id="mode">Connecting…</span></header>
 <main>
 <section class="intro">
   <h1>Find footage</h1>
   <p>Search full videos and find the moments you want to use.</p>
   <form id="search"><label for="query" class="sr">Describe the footage you want</label><span aria-hidden="true" class="lens"></span><input id="query" maxlength="600" placeholder="Describe a shot, product, or action"><button class="primary">Search</button></form>
-  <div class="suggestions"><span>Try</span><button data-query="Red lipstick tutorial">Red lipstick tutorial</button><button data-query="Close-up of foundation application">Foundation close-up</button><button data-query="smokey eye">smokey eye</button></div>
+  <div class="suggestions"><span>Try</span><button data-query="Red lipstick tutorial in natural light">Red lipstick tutorial</button><button data-query="Close-up of foundation application">Foundation close-up</button><button data-query="Product packshot">Product packshot</button></div>
 </section>
 <details id="insights" hidden>
   <summary>Business Insights · Jockey</summary>
-  <p id="insight-scope">Ask about patterns in the Beauty Brand footage.</p>
+  <p id="insight-scope">Ask about patterns in the Beauty Brand footage. Answers cite the moments Jockey used.</p>
   <form id="insight-form">
     <label for="insight-question">Question about the footage</label>
     <div class="sku-row"><input id="insight-question" required minlength="4" maxlength="1000" placeholder="How are the products demonstrated?"><button id="ask-insights" class="primary">Ask Jockey</button></div>
